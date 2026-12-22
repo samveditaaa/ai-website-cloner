@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { parse } from '@babel/parser';
 
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
 
@@ -49,6 +50,10 @@ function validateGenerated(result) {
   if (result.jsx && /import\s+.+from/i.test(result.jsx)) problems.push('Generated code contains imports.');
   if (result.jsx && /export\s+default/i.test(result.jsx)) problems.push('Generated code contains an export.');
   if (result.css && result.css.length > 80000) problems.push('CSS is excessively large.');
+  if (typeof result.jsx === 'string') {
+    try { parse(result.jsx, { sourceType: 'script', plugins: ['jsx'] }); }
+    catch (err) { problems.push('Generated JSX is not syntactically valid: ' + err.message); }
+  }
   if (result.jsx && result.jsx.length > 100000) problems.push('JSX is excessively large.');
   return problems;
 }
