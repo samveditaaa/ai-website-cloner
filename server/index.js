@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validatePublicUrl } from './security.js';
 import { analyzeWebsite } from './analyzer.js';
@@ -23,6 +24,20 @@ app.use(cors({ origin: (origin, callback) => {
   callback(new Error('Origin not allowed by CORS'));
 }}));
 app.use(express.json({ limit: '2mb' }));
+
+function requireAccessToken(req, res, next) {
+  const expected = process.env.CLONER_ACCESS_TOKEN;
+  if (!expected || expected.length < 16) {
+    return res.status(503).json({ error: 'CLONER_ACCESS_TOKEN must be configured (at least 16 characters).' });
+  }
+  const received = req.get('x-cloner-token') || '';
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Invalid access token.' });
+  }
+  next();
+}
 
 function rateLimit(req, res, next) {
   const now = Date.now();
@@ -65,7 +80,7 @@ async function limitedJob(res, operation) {
 }
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'ai-frontend-cloner' }));
-app.post('/api/clone', rateLimit, async (req, res) => {
+app.post('/api/clone', requireAccessToken, rateLimit, async (req, res) => {
   return limitedJob(res, async () => {
     if (typeof req.body?.url !== 'string' || req.body.url.length > 2048) {
       throw new Error('Enter a public URL up to 2048 characters.');
@@ -76,7 +91,7 @@ app.post('/api/clone', rateLimit, async (req, res) => {
     return { url, title: site.title, analysis: site.analysis, screenshot: site.screenshot, generated };
   });
 });
-app.post('/api/modify', rateLimit, async (req, res) => {
+app.post('/api/modify', requireAccessToken, rateLimit, async (req, res) => {
   return limitedJob(res, async () => {
     const { jsx, css, instruction, summary } = req.body || {};
     if (typeof jsx !== 'string' || typeof css !== 'string' || typeof instruction !== 'string' ||
