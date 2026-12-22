@@ -58,7 +58,7 @@ export async function analyzeWebsite(targetUrl) {
     const screenshotBuffer = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
 
     const data = await page.evaluate(({ MAX_ELEMENTS, MAX_IMAGES, MAX_LINKS }) => {
-      const clean = (s = '') => s.replace(/\\s+/g, ' ').trim();
+      const clean = (s = '') => s.replace(/\s+/g, ' ').trim();
       const rect = (el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
