@@ -1,87 +1,102 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dns from 'dns/promises';
-import net from 'net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validatePublicUrl } from './security.js';
 import { analyzeWebsite } from './analyzer.js';
 import { generateFrontend, modifyFrontend } from './ai.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const allowedOrigins = CLIENT_ORIGIN.split(',').map(x => x.trim()).filter(Boolean);
+const MAX_REQUESTS_PER_HOUR = Math.max(1, Number(process.env.MAX_REQUESTS_PER_HOUR || 5));
+const MAX_CONCURRENT_JOBS = Math.max(1, Number(process.env.MAX_CONCURRENT_JOBS || 1));
+let activeJobs = 0;
+const buckets = new Map();
+const WINDOW = 60 * 60 * 1000;
 
-app.use(cors({ origin: CLIENT_ORIGIN === '*' ? true : CLIENT_ORIGIN }));
-app.use(express.json({ limit: '12mb' }));
+app.disable('x-powered-by');
+app.use(cors({ origin: (origin, callback) => {
+  if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+  callback(new Error('Origin not allowed by CORS'));
+}}));
+app.use(express.json({ limit: '2mb' }));
 
-function isPrivateIPv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some(Number.isNaN)) return false;
-  const [a, b] = parts;
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
-
-function isPrivateIPv6(ip) {
-  const v = ip.toLowerCase();
-  return v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80:');
-}
-
-async function validatePublicUrl(raw) {
-  let url;
-  try { url = new URL(raw); } catch { throw new Error('Please enter a valid URL.'); }
-  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only http:// and https:// URLs are supported.');
-  if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
-  const hostname = url.hostname.toLowerCase();
-  if (hostname === 'localhost' || net.isIP(hostname) && (isPrivateIPv4(hostname) || isPrivateIPv6(hostname))) {
-    throw new Error('For safety, local/private network URLs are not allowed.');
+function rateLimit(req, res, next) {
+  const now = Date.now();
+  const ip = req.ip;
+  // In-memory limiter is per process. Use an external gateway for production-scale hosting.
+  if (buckets.size > 5000) {
+    for (const [key, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(key);
   }
+  const bucket = buckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    buckets.set(ip, { count: 1, resetAt: now + WINDOW });
+    return next();
+  }
+  if (bucket.count >= MAX_REQUESTS_PER_HOUR) {
+    res.set('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))));
+    return res.status(429).json({ error: 'Hourly request limit reached. Please try later.' });
+  }
+  bucket.count += 1;
+  next();
+}
+
+async function limitedJob(res, operation) {
+  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.startsWith('your_')) {
+    return res.status(503).json({ error: 'OpenAI API key is not configured on the server.' });
+  }
+  if (activeJobs >= MAX_CONCURRENT_JOBS) {
+    return res.status(429).json({ error: 'Server is busy. Please retry shortly.' });
+  }
+  activeJobs++;
   try {
-    const records = await dns.lookup(hostname, { all: true });
-    if (records.some((r) => net.isIP(r.address) === 4 ? isPrivateIPv4(r.address) : isPrivateIPv6(r.address))) {
-      throw new Error('The URL resolves to a private network address.');
-    }
+    const value = await operation();
+    return res.json(value);
   } catch (err) {
-    if (err.message.includes('private network')) throw err;
+    console.error('Cloner task failed:', err);
+    const message = err instanceof Error ? err.message : 'The request failed.';
+    return res.status(400).json({ error: message });
+  } finally {
+    activeJobs--;
   }
-  return url.href;
 }
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'ai-frontend-cloner' }));
-
-app.post('/api/clone', async (req, res) => {
-  try {
-    if (!process.env.OPENAI_API_KEY) return res.status(500).json({ error: 'OPENAI_API_KEY is not configured.' });
-    const url = await validatePublicUrl(req.body?.url);
+app.post('/api/clone', rateLimit, async (req, res) => {
+  return limitedJob(res, async () => {
+    if (typeof req.body?.url !== 'string' || req.body.url.length > 2048) {
+      throw new Error('Enter a public URL up to 2048 characters.');
+    }
+    const url = await validatePublicUrl(req.body.url);
     const site = await analyzeWebsite(url);
     const generated = await generateFrontend(site);
-    res.json({ url, title: site.title, analysis: site.analysis, screenshot: site.screenshot, generated });
-  } catch (err) {
-    console.error(err);
-    res.status(400).json({ error: err.message || 'Clone failed.' });
-  }
+    return { url, title: site.title, analysis: site.analysis, screenshot: site.screenshot, generated };
+  });
 });
-
-app.post('/api/modify', async (req, res) => {
-  try {
-    if (!process.env.OPENAI_API_KEY) return res.status(500).json({ error: 'OPENAI_API_KEY is not configured.' });
+app.post('/api/modify', rateLimit, async (req, res) => {
+  return limitedJob(res, async () => {
     const { jsx, css, instruction, summary } = req.body || {};
-    if (!jsx || !css || !instruction) return res.status(400).json({ error: 'jsx, css and instruction are required.' });
-    const generated = await modifyFrontend({ jsx, css, instruction, sourceSummary: summary });
-    res.json({ generated });
-  } catch (err) {
-    console.error(err);
-    res.status(400).json({ error: err.message || 'Modification failed.' });
-  }
+    if (typeof jsx !== 'string' || typeof css !== 'string' || typeof instruction !== 'string' ||
+        !jsx.trim() || !css.trim() || !instruction.trim() ||
+        jsx.length > 100000 || css.length > 80000 || instruction.length > 1000) {
+      throw new Error('A valid JSX, CSS and instruction (up to 1000 characters) are required.');
+    }
+    const generated = await modifyFrontend({ jsx, css, instruction, sourceSummary: typeof summary === 'string' ? summary.slice(0, 2000) : '' });
+    return { generated };
+  });
 });
 
-const distPath = path.join(__dirname, '..', 'client', 'dist');
+const distPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'dist');
 app.use(express.static(distPath));
 app.get(/^(?!\/api\/).*/, (req, res, next) => {
-  if (req.path.startsWith('/api/')) return next();
-  res.sendFile(path.join(distPath, 'index.html'), (err) => err && next(err));
+  res.sendFile(path.join(distPath, 'index.html'), err => { if (err) next(err); });
 });
-
-app.listen(PORT, '0.0.0.0', () => console.log(`AI Cloner server running on http://localhost:${PORT}`));
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  console.error('Server error:', err.message);
+  res.status(500).json({ error: 'Internal server error.' });
+});
+app.listen(PORT, '0.0.0.0', () => console.log('AI Cloner listening on port ' + PORT));
