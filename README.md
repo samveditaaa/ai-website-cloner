@@ -7,6 +7,8 @@ A React + Express + Playwright prototype that analyzes publicly accessible websi
 - New React JSX/CSS generation using the OpenAI Responses API.
 - Basic generated-code validation including JSX syntax parsing.
 - Modification prompts and live iframe preview.
+- Download of the generated React component and CSS as a JSON source bundle.
+- Automated CI checks for syntax, public URL restrictions, generated JSX validity, and React build.
 - Owner-only demo token and basic per-IP rate limiting for paid AI requests.
 
 ## Local setup
@@ -19,6 +21,8 @@ npx playwright install chromium
 cp .env.example .env
 # Edit .env and set real OPENAI_API_KEY and a random CLONER_ACCESS_TOKEN.
 npm run check
+npm test
+npm run build:client
 npm run dev
 ```
 
