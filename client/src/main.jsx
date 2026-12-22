@@ -25,6 +25,7 @@ try {
 
 function App() {
   const [url, setUrl] = useState('https://example.com');
+  const [accessToken, setAccessToken] = useState('');
   const [instruction, setInstruction] = useState('');
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -35,7 +36,7 @@ function App() {
   async function cloneSite() {
     setLoading(true); setError(''); setResult(null);
     try {
-      const res = await fetch(`${API}/api/clone`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+      const res = await fetch(`${API}/api/clone`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cloner-token': accessToken }, body: JSON.stringify({ url }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Clone failed');
       setResult(data);
@@ -79,6 +80,10 @@ function App() {
 
       <main className="layout">
         <section className="control-card">
+          <label>Private demo access token</label>
+          <input className="token-input" type="password" autoComplete="off" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} placeholder="Enter your demo access token" />
+          <p className="hint">This token is set on the server and is never saved in the browser or repository.</p>
+          <div className="divider" />
           <label>Public website URL</label>
           <div className="url-row">
             <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" />
