@@ -27,7 +27,7 @@ Rules:
 - Prefer CSS classes with clear names and avoid inline style except for truly dynamic values.
 - Keep the generated code reasonably compact but complete.\n`;
 
-function extractJson(text) {
+export function extractJson(text) {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : text.trim();
   try { return JSON.parse(candidate); } catch {}
@@ -40,13 +40,20 @@ function extractJson(text) {
   throw new Error('AI did not return valid JSON.');
 }
 
-function validateGenerated(result) {
+export function validateGenerated(result) {
   const problems = [];
   if (!result || typeof result.jsx !== 'string' || typeof result.css !== 'string') {
     return ['Missing jsx or css string.'];
   }
   if (result.jsx && !/function\s+App\s*\(/.test(result.jsx)) problems.push('JSX does not define App().');
   if (result.jsx && /<iframe/i.test(result.jsx)) problems.push('Generated code contains an iframe.');
+  if (result.jsx && /<script\b/i.test(result.jsx)) problems.push('Generated code contains a script tag.');
+  if (result.jsx && /dangerouslySetInnerHTML|\beval\s*\(|new\s+Function\s*\(/i.test(result.jsx)) {
+    problems.push('Generated code uses unsafe dynamic HTML or code execution.');
+  }
+  if (result.jsx && /\b(?:fetch|XMLHttpRequest|WebSocket)\s*\(/.test(result.jsx)) {
+    problems.push('Generated code attempts network access.');
+  }
   if (result.jsx && /import\s+.+from/i.test(result.jsx)) problems.push('Generated code contains imports.');
   if (result.jsx && /export\s+default/i.test(result.jsx)) problems.push('Generated code contains an export.');
   if (result.css && result.css.length > 80000) problems.push('CSS is excessively large.');
