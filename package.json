@@ -9,14 +9,16 @@
     "client": "cd client && vite --host 0.0.0.0",
     "build": "npm run build:client",
     "build:client": "cd client && vite build",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "check": "node --check server/index.js && node --check server/ai.js && node --check server/analyzer.js && node --check server/security.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
     "openai": "^6.0.0",
-    "playwright": "^1.55.0"
+    "playwright": "^1.55.0",
+    "@babel/parser": "^7.28.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.4",
