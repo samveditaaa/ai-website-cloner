@@ -3,14 +3,20 @@ services:
     name: ai-frontend-cloner-agent
     env: node
     plan: free
-    buildCommand: npm install && npx playwright install --with-deps chromium && npm run build:client
+    buildCommand: npm ci && npx playwright install --with-deps chromium && npm run check && npm run build:client
     startCommand: npm start
     envVars:
       - key: NODE_VERSION
-        value: 20
+        value: 22.16.0
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_MODEL
-        value: gpt-5.6-luna
+        value: gpt-4.1-mini
+      - key: CLONER_ACCESS_TOKEN
+        sync: false
+      - key: MAX_REQUESTS_PER_HOUR
+        value: '5'
+      - key: MAX_CONCURRENT_JOBS
+        value: '1'
       - key: CLIENT_ORIGIN
-        value: https://YOUR-RENDER-SERVICE.onrender.com
+        value: https://ai-frontend-cloner-agent.onrender.com
