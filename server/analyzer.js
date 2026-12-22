@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { validatePublicUrl } from './security.js';
 
 const MAX_TEXT = 14000;
 const MAX_ELEMENTS = 180;
@@ -14,17 +15,44 @@ function absoluteUrl(value, base) {
 }
 
 export async function analyzeWebsite(targetUrl) {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] });
   try {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
+      serviceWorkers: 'block',
+      acceptDownloads: false,
+      viewport: { width: 1440, height: 1000 },
+      deviceScaleFactor: 1
+    });
+    // Fail closed on every browser request, including redirects and subresources.
+    // DNS can still rebind between validation and browser resolution; an egress
+    // firewall is needed before accepting untrusted URLs in a public production app.
+    await context.route('**/*', async route => {
+      try {
+        await validatePublicUrl(route.request().url());
+        await route.continue();
+      } catch {
+        await route.abort('blockedbyclient');
+      }
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+    const navigationTimeout = setTimeout(() => page.close().catch(() => {}), 45000);
+    try {
+    const navigation = await validatePublicUrl(targetUrl);
+    const response = await page.goto(navigation, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    if (!response || !response.ok()) throw new Error('The target website did not return a successful HTTP response.');
+    await validatePublicUrl(page.url());
+    await page.waitForTimeout(1000);
+
       viewport: { width: 1440, height: 1000 },
       deviceScaleFactor: 1,
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36'
     });
 
-    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForTimeout(1800);
 
     const title = await page.title();
     const screenshotBuffer = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
@@ -116,11 +144,15 @@ export async function analyzeWebsite(targetUrl) {
     }));
 
     return {
-      url: targetUrl,
+      url: page.url(),
       title,
       screenshot: `data:image/jpeg;base64,${screenshotBuffer.toString('base64')}`,
       analysis: data
     };
+    } finally {
+      clearTimeout(navigationTimeout);
+      await context.close();
+    }
   } finally {
     await browser.close();
   }
