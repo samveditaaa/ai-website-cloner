@@ -27,7 +27,7 @@ Rules:
 - Keep the generated code reasonably compact but complete.\n`;
 
 function extractJson(text) {
-  const fenced = text.match(/```(?:json)?\\s*([\\s\\S]*?)```/i);
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : text.trim();
   try { return JSON.parse(candidate); } catch {}
 
