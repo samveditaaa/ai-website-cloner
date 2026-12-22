@@ -47,12 +47,6 @@ export async function analyzeWebsite(targetUrl) {
     await validatePublicUrl(page.url());
     await page.waitForTimeout(1000);
 
-      viewport: { width: 1440, height: 1000 },
-      deviceScaleFactor: 1,
-      userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36'
-    });
-
 
     const title = await page.title();
     const screenshotBuffer = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
