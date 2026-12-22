@@ -1,7 +1,13 @@
 import OpenAI from 'openai';
 
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-const MODEL = process.env.OPENAI_MODEL || 'gpt-5.6-luna';
+const MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
+
+function getClient() {
+  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.startsWith('your_')) {
+    throw new Error('Set a valid OPENAI_API_KEY in your environment.');
+  }
+  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 90000, maxRetries: 1 });
+}
 
 const GENERATION_INSTRUCTIONS = `You are an expert frontend reconstruction engineer.
 Your task is to create a NEW React implementation that visually resembles a public website from evidence supplied by a browser analyzer.
@@ -36,7 +42,7 @@ function extractJson(text) {
 function validateGenerated(result) {
   const problems = [];
   if (!result || typeof result.jsx !== 'string' || typeof result.css !== 'string') {
-    problems.push('Missing jsx or css string.');
+    return ['Missing jsx or css string.'];
   }
   if (result.jsx && !/function\s+App\s*\(/.test(result.jsx)) problems.push('JSX does not define App().');
   if (result.jsx && /<iframe/i.test(result.jsx)) problems.push('Generated code contains an iframe.');
@@ -48,11 +54,12 @@ function validateGenerated(result) {
 }
 
 async function callModel(content) {
-  const response = await client.responses.create({
+  const response = await getClient().responses.create({
     model: MODEL,
     input: [{ role: 'user', content }],
     max_output_tokens: 18000
   });
+  if (!response.output_text) throw new Error('The model returned no text.');
   return extractJson(response.output_text);
 }
 
