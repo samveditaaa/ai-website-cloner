@@ -49,7 +49,7 @@ function App() {
     setModifying(true); setError('');
     try {
       const res = await fetch(`${API}/api/modify`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cloner-token': accessToken },
         body: JSON.stringify({
           jsx: result.generated.jsx,
           css: result.generated.css,
